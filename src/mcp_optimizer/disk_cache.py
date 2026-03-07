@@ -13,7 +13,6 @@ SQLite-backed cache with:
 import hashlib
 import json
 import math
-import os
 import sqlite3
 import threading
 import time
@@ -118,7 +117,7 @@ class _WriteBuffer:
 # Main cache
 # ─────────────────────────────────────────────
 class DiskCache:
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         db_path: str = "~/.mcp-optimizer/cache.db",
         max_entries: int = 50_000,
@@ -190,7 +189,7 @@ class DiskCache:
         self._update_stats(server, tool, hit=True)
         return self._deserialize(value_blob)
 
-    def put(
+    def put(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         server: str,
         tool: str,
@@ -335,7 +334,7 @@ class DiskCache:
                 with self._buffer.lock:
                     if self._buffer.entries:
                         self._flush_buffer_locked()
-            except Exception:
+            except Exception:  # pylint: disable=broad-exception-caught
                 pass
 
     def _evict_if_needed(self):
@@ -351,7 +350,7 @@ class DiskCache:
 
             if over_count > 0 or over_bytes > 0:
                 # Evict least-recently-accessed entries
-                evict_n = max(over_count, max(1, count // 10))  # at least 10%
+                evict_n = max(over_count, 1, count // 10)  # at least 10%
                 evicted = conn.execute(
                     """DELETE FROM cache WHERE key IN (
                          SELECT key FROM cache ORDER BY accessed_at ASC LIMIT ?
@@ -374,14 +373,14 @@ class DiskCache:
             target=self._do_touch, args=(key, server, tool), daemon=True
         ).start()
 
-    def _do_touch(self, key: str, server: str, tool: str):
+    def _do_touch(self, key: str, _server: str, _tool: str):
         try:
             with self._connect() as conn:
                 conn.execute(
                     "UPDATE cache SET accessed_at = ?, hits = hits + 1 WHERE key = ?",
                     (time.time(), key),
                 )
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught
             pass
 
     def _delete(self, key: str):
@@ -403,7 +402,7 @@ class DiskCache:
                         ON CONFLICT(server, tool) DO UPDATE SET {col} = {col} + 1""",
                     (server, tool),
                 )
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught
             pass
 
     def _serialize(self, value: Any) -> bytes:
@@ -426,8 +425,8 @@ class DiskCache:
         Stable cache key. Sorts param keys so order doesn't matter.
         Excludes volatile/non-semantic params (tokens, timestamps).
         """
-        _EXCLUDE = {"token", "auth_token", "timestamp", "request_id", "dry_run"}
-        stable = {k: v for k, v in params.items() if k not in _EXCLUDE}
+        exclude = {"token", "auth_token", "timestamp", "request_id", "dry_run"}
+        stable = {k: v for k, v in params.items() if k not in exclude}
         canonical = json.dumps(stable, sort_keys=True, separators=(",", ":"))
         digest = hashlib.sha256(f"{server}:{tool}:{canonical}".encode()).hexdigest()[:16]
         return f"{server}:{tool}:{digest}"

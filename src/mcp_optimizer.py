@@ -27,14 +27,16 @@ AFTER (3 changes total):
 That's it. Zero changes to tool logic.
 """
 
-from fastmcp import FastMCP
-from mcp_optimizer import MCPOptimizer          # ← ADD 1: import
-from tools.sonar_remote_client import SonarRemoteClient
-from tools.sonar_lint_runner import SonarLintRunner
-from tools.issue_fixer import IssueFixer
-from tools.file_utils import FileUtils
 import json
 from typing import Optional
+
+from fastmcp import FastMCP  # pylint: disable=import-error
+from mcp_optimizer import MCPOptimizer  # ← ADD 1: import  # pylint: disable=import-self
+from tools.sonar_remote_client import SonarRemoteClient  # pylint: disable=import-error
+from tools.sonar_lint_runner import SonarLintRunner  # pylint: disable=import-error
+from tools.issue_fixer import IssueFixer  # pylint: disable=import-error
+from tools.file_utils import FileUtils  # pylint: disable=import-error
+from tools.fixable_rules import FIXABLE_RULES  # pylint: disable=import-error
 
 mcp = FastMCP(
     name="sonar-mcp-server",
@@ -72,7 +74,7 @@ optimizer = MCPOptimizer(
 
 @mcp.tool()
 @optimizer.tool(cache=True,  strip=True, max_items=200, compress_prompts=False)   # ← ADD 3
-def sonar_fetch_remote_issues(
+def sonar_fetch_remote_issues(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     sonar_url: str,
     project_key: str,
     token: str,
@@ -124,7 +126,7 @@ def sonar_run_local_lint(
 
 @mcp.tool()
 @optimizer.tool(cache=True,  strip=True, max_items=500, compress_prompts=False)
-def sonar_fetch_all_issues(
+def sonar_fetch_all_issues(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
     project_path: str,
     sonar_url: str,
     project_key: str,
@@ -138,12 +140,17 @@ def sonar_fetch_all_issues(
     remote_issues, local_issues = [], []
     remote_error, local_error = None, None
     try:
-        remote_issues = client.fetch_issues(project_key=project_key, severities=severities, branch=branch, max_issues=500)
-    except Exception as e:
+        remote_issues = client.fetch_issues(
+            project_key=project_key, severities=severities,
+            branch=branch, max_issues=500
+        )
+    except Exception as e:  # pylint: disable=broad-exception-caught
         remote_error = str(e)
     try:
-        local_issues = runner.analyze(connected_mode={"sonar_url": sonar_url, "project_key": project_key, "token": token})
-    except Exception as e:
+        local_issues = runner.analyze(connected_mode={
+            "sonar_url": sonar_url, "project_key": project_key, "token": token
+        })
+    except Exception as e:  # pylint: disable=broad-exception-caught
         local_error = str(e)
 
     remote_fmt = [_format_remote_issue(i) for i in remote_issues]
@@ -174,7 +181,7 @@ def sonar_explain_issue(
 
 @mcp.tool()
 @optimizer.tool(cache=True,  strip=True, max_snippet_lines=10, compress_prompts=True)
-def sonar_fix_issue(
+def sonar_fix_issue(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     file_path: str, line: int, rule: str, message: str,
     fix_strategy: Optional[str] = None, dry_run: bool = False,
 ) -> str:
@@ -208,7 +215,6 @@ def sonar_fix_file_issues(
 @optimizer.tool(cache=True,  strip=False, compress_prompts=False)
 def sonar_list_fixable_rules() -> str:
     """List all SonarQube rules this server can automatically fix."""
-    from tools.fixable_rules import FIXABLE_RULES
     return json.dumps(FIXABLE_RULES, indent=2)
 
 
@@ -230,8 +236,11 @@ def sonar_write_fix(
     """Write a Copilot-generated fix back to a source file."""
     backup_path = FileUtils.backup(file_path) if backup_first else None
     FileUtils.replace_lines(file_path, start_line, end_line, replacement)
-    return json.dumps({"status": "success", "file": file_path,
-                       "lines_replaced": f"{start_line}-{end_line}", "backup": backup_path}, indent=2)
+    return json.dumps({
+        "status": "success", "file": file_path,
+        "lines_replaced": f"{start_line}-{end_line}",
+        "backup": backup_path,
+    }, indent=2)
 
 
 # ── Cache management tools (expose to Copilot) ──────────────────────────────
@@ -286,7 +295,7 @@ def _merge_issues(remote, local):
             merged.append(issue)
     return sorted(merged, key=lambda i: SEVERITY_ORDER.get(i.get("severity", "INFO"), 5))
 
-def _build_fix_instructions(rule, message, snippet):
+def _build_fix_instructions(rule, message, _snippet):
     return f"Fix {rule}: {message}\nMinimal change only. Preserve logic, style, imports."
 
 if __name__ == "__main__":
