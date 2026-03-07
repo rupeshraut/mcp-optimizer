@@ -1,0 +1,3 @@
+# No external dependencies — uses only Python stdlib:
+# sqlite3, zlib, hashlib, threading, json, re, math, pathlib
+# Python 3.10+ required
