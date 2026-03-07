@@ -27,6 +27,8 @@ logger = logging.getLogger("mcp_optimizer")
 
 
 class MCPOptimizer:
+    """Drop-in decorator that applies caching, stripping, and prompt compression to MCP tools."""
+
     def __init__(
         self,
         server_name: str,
@@ -114,7 +116,7 @@ class MCPOptimizer:
                 if cache:
                     self._cache.put(
                         self.server_name, tool_name, params,
-                        result, ttl_seconds=cache_ttl,
+                        result_out, ttl_seconds=cache_ttl,
                     )
 
                 if self.log_savings:

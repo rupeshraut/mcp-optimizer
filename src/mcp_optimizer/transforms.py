@@ -49,6 +49,7 @@ class PayloadStripper:
         server: str,
         max_items: int = 50,
     ) -> Any:
+        """Strip fat fields from a tool result, applying server allowlist and max_items cap."""
         allowlist = self._SERVER_ALLOWLISTS.get(server)
 
         if isinstance(result, dict):
@@ -66,6 +67,7 @@ class PayloadStripper:
     def _strip_list(
         self, items: list, allowlist: Optional[set], max_items: int
     ) -> list:
+        """Truncate to max_items and strip each item."""
         stripped = [
             self._strip_item(item, allowlist)
             for item in items[:max_items]
@@ -101,7 +103,7 @@ class SnippetExtractor:
 
     # Rules that only need a single line of context
     _SINGLE_LINE_RULES = {
-        "java:S1135",   # TODO comment
+        "java:S1135",   # marks TODO comments
         "java:S1125",   # redundant boolean
         "java:S2629",   # log string concat
         "java:S106",    # System.out
@@ -160,8 +162,11 @@ class SnippetExtractor:
         )
 
     def _context_for_rule(self, rule: str, default: int) -> int:
-        if rule in self._SINGLE_LINE_RULES:  return 2
-        if rule in self._WIDE_CONTEXT_RULES: return 20
+        """Return the number of context lines appropriate for the given rule."""
+        if rule in self._SINGLE_LINE_RULES:
+            return 2
+        if rule in self._WIDE_CONTEXT_RULES:
+            return 20
         return default
 
 
@@ -189,6 +194,7 @@ class PromptCompressor:
     ]
 
     def compress(self, value: Any) -> Any:
+        """Recursively compress prompt/instruction fields in strings, dicts, and lists."""
         if isinstance(value, str):
             return self._compress_str(value)
 
@@ -204,6 +210,7 @@ class PromptCompressor:
         return value
 
     def _compress_str(self, text: str) -> str:
+        """Apply all regex replacements to compress a plain string."""
         for pattern, replacement in self._REPLACEMENTS:
             text = re.sub(pattern, replacement, text, flags=re.MULTILINE)
         return text.strip()

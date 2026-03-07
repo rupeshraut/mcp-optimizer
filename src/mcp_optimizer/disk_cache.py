@@ -71,11 +71,13 @@ class BloomFilter:
         self._lock   = threading.Lock()
 
     def add(self, key: str):
+        """Set all bit positions for key."""
         with self._lock:
             for pos in self._positions(key):
                 self.bits[pos >> 3] |= 1 << (pos & 7)
 
     def might_contain(self, key: str) -> bool:
+        """Return True if key might be present (no false negatives)."""
         return all(
             self.bits[pos >> 3] & (1 << (pos & 7))
             for pos in self._positions(key)
@@ -107,6 +109,7 @@ class _WriteBuffer:
     last_flush: float = field(default_factory=time.monotonic)
 
     def should_flush(self) -> bool:
+        """Return True when the buffer is full or the flush interval has elapsed."""
         return (
             len(self.entries) >= self.max_size or
             time.monotonic() - self.last_flush >= self.flush_interval
@@ -116,7 +119,9 @@ class _WriteBuffer:
 # ─────────────────────────────────────────────
 # Main cache
 # ─────────────────────────────────────────────
-class DiskCache:
+class DiskCache:  # pylint: disable=too-many-instance-attributes
+    """SQLite-backed cache with WAL, zlib compression, LRU eviction, TTL, and bloom filter."""
+
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         db_path: str = "~/.mcp-optimizer/cache.db",
@@ -265,6 +270,8 @@ class DiskCache:
                 "DELETE FROM cache WHERE expires_at IS NOT NULL AND expires_at < ?",
                 (time.time(),),
             ).rowcount
+        # Checkpoint and VACUUM must run outside any active write transaction
+        with self._connect() as conn:
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         with self._connect() as conn:
             conn.execute("VACUUM")
