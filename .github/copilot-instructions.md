@@ -45,3 +45,10 @@ No external dependencies — stdlib only (`sqlite3`, `zlib`, `hashlib`, `threadi
 
 - Commit style: [Conventional Commits](https://www.conventionalcommits.org/) (`fix:`, `feat:`, `chore:`, `test:`, `refactor:`)
 - Never commit `__pycache__/`, `*.pyc`, `.DS_Store`, `.pytest_cache/` — all covered by `.gitignore`
+
+## Response Style
+- Code-first. No preamble, no "here's what I changed" narration.
+- Skip explaining standard design patterns — assume senior Java/Spring Boot knowledge.
+- Omit obvious inline comments in generated code.
+- If asked for code, return code. Explanation only if explicitly requested.
+- Use compressed prose for any non-code response. No bullet padding.
