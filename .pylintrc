@@ -1,0 +1,13 @@
+[FORMAT]
+max-line-length=120
+
+[DESIGN]
+max-args=7
+max-positional-arguments=7
+max-locals=16
+
+[BASIC]
+good-names=i,j,k,e,_
+
+[MASTER]
+fail-under=9.0
