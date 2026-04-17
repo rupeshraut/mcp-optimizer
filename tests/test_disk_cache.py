@@ -4,6 +4,8 @@ Tests for mcp_optimizer.disk_cache:
   - DiskCache (put, get, TTL, invalidate, vacuum, stats, flush, make_key)
 """
 # pylint: disable=missing-function-docstring,missing-class-docstring,protected-access,redefined-outer-name
+import sqlite3
+
 import pytest
 
 from mcp_optimizer.disk_cache import BloomFilter, DiskCache
@@ -204,6 +206,71 @@ class TestDiskCacheVacuum:
     def test_vacuum_returns_dict_with_expected_key(self, cache):
         result = cache.vacuum()
         assert "expired_removed" in result
+
+
+# ─────────────────────────────────────────────
+# DiskCache — vacuum regression (commit a7b1877c)
+#
+# Before a7b1877c, DiskCache.vacuum() ran
+#     PRAGMA wal_checkpoint(TRUNCATE)
+# inside the same `with self._connect() as conn:` block that had already
+# issued a DELETE. Because _connect() defers commit until the context exits,
+# the checkpoint executed while a write transaction was still open, which
+# SQLite rejects with:
+#     sqlite3.OperationalError: database table is locked
+# The fix moved the checkpoint into its own connection after the DELETE
+# commits. These tests guard against regressing that ordering.
+# ─────────────────────────────────────────────
+
+class TestDiskCacheVacuumRegression:
+    def test_vacuum_does_not_raise_when_expired_rows_are_deleted(self, cache):
+        # Seed an expired row so vacuum's DELETE actually modifies the table
+        # and opens a write transaction — this is the condition that triggered
+        # the original "database table is locked" error.
+        cache.put("srv", "tool", {"e": 1}, "old", ttl_seconds=-1)
+        cache.flush()
+
+        try:
+            result = cache.vacuum()
+        except sqlite3.OperationalError as exc:
+            pytest.fail(
+                "vacuum() raised sqlite3.OperationalError "
+                f"(regression of commit a7b1877c): {exc}"
+            )
+
+        assert result["expired_removed"] >= 1
+
+    def test_vacuum_does_not_raise_when_no_rows_expired(self, cache):
+        # Even with nothing to delete, vacuum() must still run the checkpoint
+        # and VACUUM cleanly without any "database is locked" error.
+        cache.put("srv", "tool", {"e": 2}, "live", ttl_seconds=3600)
+        cache.flush()
+
+        try:
+            result = cache.vacuum()
+        except sqlite3.OperationalError as exc:
+            pytest.fail(
+                "vacuum() raised sqlite3.OperationalError "
+                f"(regression of commit a7b1877c): {exc}"
+            )
+
+        assert result["expired_removed"] == 0
+
+    def test_vacuum_is_idempotent_across_repeated_calls(self, cache):
+        # Calling vacuum() multiple times in a row must not leave any
+        # lingering write transaction that poisons a subsequent checkpoint.
+        cache.put("srv", "tool", {"e": 3}, "old", ttl_seconds=-1)
+        cache.flush()
+
+        try:
+            cache.vacuum()
+            cache.vacuum()
+            cache.vacuum()
+        except sqlite3.OperationalError as exc:
+            pytest.fail(
+                "Repeated vacuum() calls raised sqlite3.OperationalError "
+                f"(regression of commit a7b1877c): {exc}"
+            )
 
 
 # ─────────────────────────────────────────────
