@@ -12,6 +12,7 @@ SQLite-backed cache with:
 
 import hashlib
 import json
+import logging
 import math
 import sqlite3
 import threading
@@ -21,6 +22,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
+
+logger = logging.getLogger("mcp_optimizer.disk_cache")
+
+# Whitelist of stats columns that may be referenced by name in a formatted
+# SQL statement. Any value outside this set is rejected to prevent SQL
+# injection via a hostile column name.
+_ALLOWED_STATS_COLUMNS = frozenset({"hits", "misses", "evictions"})
 
 
 # ─────────────────────────────────────────────
@@ -84,8 +92,14 @@ class BloomFilter:
         )
 
     def _positions(self, key: str):
-        h1 = int(hashlib.md5(key.encode()).hexdigest(), 16)
-        h2 = int(hashlib.sha1(key.encode()).hexdigest(), 16)
+        # md5/sha1 here are used strictly as fast, well-distributed non-
+        # cryptographic hashes for the bloom filter — NEVER for authentication
+        # or integrity. ``usedforsecurity=False`` both documents this and keeps
+        # the library working on FIPS-enabled hosts where md5/sha1 are
+        # otherwise disabled.
+        encoded = key.encode()
+        h1 = int(hashlib.md5(encoded, usedforsecurity=False).hexdigest(), 16)
+        h2 = int(hashlib.sha1(encoded, usedforsecurity=False).hexdigest(), 16)
         return [(h1 + i * h2) % self.size for i in range(self.hashes)]
 
     @staticmethod
@@ -342,7 +356,10 @@ class DiskCache:  # pylint: disable=too-many-instance-attributes
                     if self._buffer.entries:
                         self._flush_buffer_locked()
             except Exception:  # pylint: disable=broad-exception-caught
-                pass
+                # Never crash the daemon; surface at DEBUG so cache-write
+                # failures (disk full, DB corruption, permission changes) are
+                # observable in verbose logs without spamming normal output.
+                logger.debug("background flush failed", exc_info=True)
 
     def _evict_if_needed(self):
         """LRU eviction when over capacity or size limit."""
@@ -388,7 +405,7 @@ class DiskCache:  # pylint: disable=too-many-instance-attributes
                     (time.time(), key),
                 )
         except Exception:  # pylint: disable=broad-exception-caught
-            pass
+            logger.debug("touch failed for key=%s", key, exc_info=True)
 
     def _delete(self, key: str):
         with self._connect() as conn:
@@ -401,6 +418,13 @@ class DiskCache:  # pylint: disable=too-many-instance-attributes
         ).start()
 
     def _do_update_stats(self, server: str, tool: str, col: str):
+        # Defence in depth: even though the only callers pass a hardcoded
+        # "hits" / "misses" / "evictions", validate against a whitelist before
+        # interpolating into the SQL statement — SQLite does not support
+        # parameterised identifiers, so a future caller forwarding an
+        # attacker-controlled column name would otherwise yield direct SQLi.
+        if col not in _ALLOWED_STATS_COLUMNS:
+            raise ValueError(f"invalid stats column: {col!r}")
         try:
             with self._connect() as conn:
                 conn.execute(
@@ -410,7 +434,10 @@ class DiskCache:  # pylint: disable=too-many-instance-attributes
                     (server, tool),
                 )
         except Exception:  # pylint: disable=broad-exception-caught
-            pass
+            logger.debug(
+                "stats update failed server=%s tool=%s col=%s",
+                server, tool, col, exc_info=True,
+            )
 
     def _serialize(self, value: Any) -> bytes:
         raw = json.dumps(value, separators=(",", ":")).encode()

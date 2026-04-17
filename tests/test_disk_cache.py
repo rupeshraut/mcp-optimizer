@@ -210,6 +210,22 @@ class TestDiskCacheVacuum:
 # DiskCache — stats
 # ─────────────────────────────────────────────
 
+class TestDiskCacheDoUpdateStats:
+    def test_rejects_non_whitelisted_column(self, cache):
+        with pytest.raises(ValueError, match="invalid stats column"):
+            cache._do_update_stats("srv", "tool", "hits; DROP TABLE cache;--")
+
+    def test_rejects_unknown_but_safe_looking_column(self, cache):
+        with pytest.raises(ValueError, match="invalid stats column"):
+            cache._do_update_stats("srv", "tool", "bytes_saved")
+
+    def test_accepts_hits_and_misses(self, cache):
+        # Must not raise; column names are on the allowlist.
+        cache._do_update_stats("srv", "tool", "hits")
+        cache._do_update_stats("srv", "tool", "misses")
+        cache._do_update_stats("srv", "tool", "evictions")
+
+
 class TestDiskCacheStats:
     def test_stats_returns_expected_top_level_keys(self, cache):
         stats = cache.stats()

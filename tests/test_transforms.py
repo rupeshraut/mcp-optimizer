@@ -168,6 +168,90 @@ class TestSnippetExtractor:
         assert isinstance(result, str)
         assert len(result) > 0
 
+    # security: path traversal / containment
+
+    def test_extract_snippet_rejects_path_outside_allowed_root(self, tmp_path):
+        import pytest  # pylint: disable=import-outside-toplevel
+
+        allowed = tmp_path / "project"
+        allowed.mkdir()
+        inside = allowed / "src.py"
+        inside.write_text("x\n")
+
+        outside = tmp_path / "secret.txt"
+        outside.write_text("SUPER_SECRET\n")
+
+        e = SnippetExtractor(allowed_root=allowed)
+        # inside the root → works
+        assert "x" in e.extract_snippet(str(inside), line=1)
+        # outside the root → rejected
+        with pytest.raises(ValueError, match="outside allowed_root"):
+            e.extract_snippet(str(outside), line=1)
+
+    def test_extract_snippet_rejects_symlink_escaping_allowed_root(self, tmp_path):
+        import os  # pylint: disable=import-outside-toplevel
+        import pytest  # pylint: disable=import-outside-toplevel
+
+        allowed = tmp_path / "project"
+        allowed.mkdir()
+        target = tmp_path / "outside.txt"
+        target.write_text("SECRET\n")
+        link = allowed / "escape.txt"
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlink not supported in this environment")
+
+        e = SnippetExtractor(allowed_root=allowed)
+        with pytest.raises(ValueError, match="outside allowed_root"):
+            e.extract_snippet(str(link), line=1)
+
+    def test_extract_snippet_rejects_traversal_with_dotdot(self, tmp_path):
+        import pytest  # pylint: disable=import-outside-toplevel
+
+        allowed = tmp_path / "project"
+        allowed.mkdir()
+        outside = tmp_path / "passwd"
+        outside.write_text("root:x:0:0\n")
+
+        e = SnippetExtractor(allowed_root=allowed)
+        traversal = str(allowed / ".." / "passwd")
+        with pytest.raises(ValueError, match="outside allowed_root"):
+            e.extract_snippet(traversal, line=1)
+
+    def test_extract_snippet_rejects_oversized_file(self, tmp_path):
+        import pytest  # pylint: disable=import-outside-toplevel
+
+        big = tmp_path / "big.txt"
+        big.write_bytes(b"A" * 2048)
+
+        e = SnippetExtractor(max_file_bytes=1024)
+        with pytest.raises(ValueError, match="max_file_bytes"):
+            e.extract_snippet(str(big), line=1)
+
+    def test_extract_snippet_rejects_empty_file_path(self):
+        import pytest  # pylint: disable=import-outside-toplevel
+
+        e = SnippetExtractor()
+        with pytest.raises(ValueError, match="non-empty string"):
+            e.extract_snippet("", line=1)
+
+    def test_extract_snippet_rejects_non_regular_file(self, tmp_path):
+        import pytest  # pylint: disable=import-outside-toplevel
+
+        d = tmp_path / "a_dir"
+        d.mkdir()
+        e = SnippetExtractor()
+        with pytest.raises(ValueError, match="not a regular file"):
+            e.extract_snippet(str(d), line=1)
+
+    def test_extract_snippet_raises_filenotfound_for_missing_path(self, tmp_path):
+        import pytest  # pylint: disable=import-outside-toplevel
+
+        e = SnippetExtractor()
+        with pytest.raises(FileNotFoundError):
+            e.extract_snippet(str(tmp_path / "does-not-exist"), line=1)
+
 
 # ─────────────────────────────────────────────
 # PromptCompressor
