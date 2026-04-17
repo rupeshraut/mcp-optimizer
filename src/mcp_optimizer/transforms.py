@@ -4,7 +4,12 @@ Each class is stateless and pure — safe to share across all MCP servers.
 """
 import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
+
+# Safety cap for any single file read performed by SnippetExtractor.
+# Prevents memory-exhaustion DoS from huge/pathological files (e.g. /dev/zero-
+# style sources) when a server passes an untrusted file_path.
+_DEFAULT_MAX_FILE_BYTES = 1 * 1024 * 1024  # 1 MiB
 
 
 # ─────────────────────────────────────────────
@@ -99,6 +104,14 @@ class SnippetExtractor:
     """
     Intercepts any tool param that looks like a file path + line number
     and constrains how many lines are read — preventing full-file reads.
+
+    Security:
+        ``extract_snippet`` reads files from disk. If ``allowed_root`` is set
+        (recommended for any server that passes caller-supplied paths), all
+        resolved paths must live inside that root — otherwise ``ValueError``
+        is raised. Symlinks are resolved before the check, blocking
+        ``../../etc/passwd``-style traversal and symlink escapes. A byte cap
+        (``max_file_bytes``) is always enforced even without a root.
     """
 
     # Rules that only need a single line of context
@@ -118,6 +131,29 @@ class SnippetExtractor:
         "java:S2095",   # unclosed resource — need surrounding try block
         "java:S2259",   # null dereference — need call chain
     }
+
+    def __init__(
+        self,
+        allowed_root: Optional[Union[str, Path]] = None,
+        max_file_bytes: int = _DEFAULT_MAX_FILE_BYTES,
+    ):
+        """
+        Args:
+            allowed_root:   If provided, ``extract_snippet`` refuses to read
+                            any file whose fully-resolved path does not live
+                            inside this directory. Strongly recommended when
+                            paths can come from untrusted callers.
+            max_file_bytes: Maximum size of a file that ``extract_snippet``
+                            will open. Files larger than this raise
+                            ``ValueError`` before any bytes are read into
+                            memory.
+        """
+        self._allowed_root: Optional[Path] = (
+            Path(allowed_root).expanduser().resolve(strict=False)
+            if allowed_root is not None
+            else None
+        )
+        self._max_file_bytes = max_file_bytes
 
     def constrain(
         self,
@@ -151,15 +187,49 @@ class SnippetExtractor:
     def extract_snippet(
         self, file_path: str, line: int, rule: str = ""
     ) -> str:
-        """Read only the lines we actually need for this rule."""
+        """Read only the lines we actually need for this rule.
+
+        Raises:
+            ValueError: if ``file_path`` escapes ``allowed_root``, is not a
+                        regular file, or exceeds ``max_file_bytes``.
+            FileNotFoundError: if the path does not exist.
+        """
         context = self._context_for_rule(rule, default=10)
-        lines   = Path(file_path).read_text(encoding="utf-8").split("\n")
-        start   = max(0, line - context - 1)
-        end     = min(len(lines), line + context)
+        safe_path = self._resolve_safe_path(file_path)
+        lines = safe_path.read_text(encoding="utf-8", errors="replace").split("\n")
+        start = max(0, line - context - 1)
+        end   = min(len(lines), line + context)
         return "\n".join(
             f"{str(start + i + 1).rjust(4)} | {l}"
             for i, l in enumerate(lines[start:end])
         )
+
+    def _resolve_safe_path(self, file_path: str) -> Path:
+        """Resolve ``file_path`` and validate it against the configured policy."""
+        if not isinstance(file_path, str) or not file_path:
+            raise ValueError("file_path must be a non-empty string")
+
+        # strict=True ensures the file exists AND follows symlinks so we
+        # validate the real target, not the link, against allowed_root.
+        resolved = Path(file_path).expanduser().resolve(strict=True)
+
+        if self._allowed_root is not None:
+            try:
+                resolved.relative_to(self._allowed_root)
+            except ValueError as exc:
+                raise ValueError(
+                    f"file_path {file_path!r} resolves outside allowed_root"
+                ) from exc
+
+        stat = resolved.stat()
+        if not resolved.is_file():
+            raise ValueError(f"file_path {file_path!r} is not a regular file")
+        if stat.st_size > self._max_file_bytes:
+            raise ValueError(
+                f"file_path {file_path!r} exceeds max_file_bytes "
+                f"({stat.st_size} > {self._max_file_bytes})"
+            )
+        return resolved
 
     def _context_for_rule(self, rule: str, default: int) -> int:
         """Return the number of context lines appropriate for the given rule."""
